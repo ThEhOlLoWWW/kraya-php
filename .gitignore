@@ -1,0 +1,14 @@
+# Local credentials
+.env
+config/db.local.php
+
+# Editor
+.vscode/
+.idea/
+
+# Operating system
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
