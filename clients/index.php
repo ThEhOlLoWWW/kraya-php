@@ -48,7 +48,9 @@ exit("Impossible de récupérer les clients.");
             <td><?= e($client['telephone']) ?></td>
             <td><?= e($client['ville'] ?? '') ?></td>
             <td>
-    <button class="edit">Modifier</button>
+    <a href="edit.php?id=<?= (int) $client['id'] ?>" class="edit">
+    Modifier
+</a>
     <button class="delete">Supprimer</button>
 </td>
         </tr>
