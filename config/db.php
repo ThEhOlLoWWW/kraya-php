@@ -16,4 +16,3 @@ exit("Erreur de connexion à la base de données.");
 }
 return $pdo;
 }
-?> 

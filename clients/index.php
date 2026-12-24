@@ -9,7 +9,7 @@ $stmt = $pdo->prepare("SELECT * FROM clients ORDER BY ID");
 $stmt->execute();
 $clients = $stmt->fetchAll();
 } catch (PDOException $error) {
-exit();
+exit("Impossible de récupérer les clients.");
 }
 ?>
 
@@ -20,7 +20,6 @@ exit();
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Clients | Kraya</title>
   <link rel="stylesheet" href="../assets/css/style.css">
-<script defer src="../assets/js/preview.js"></script>
 </head>
 <body>
 <nav aria-label="Navigation principale">
@@ -35,8 +34,7 @@ exit();
 <main>
 <div class="heading">
 <h1>Liste des clients</h1>
-<button class="primary" id="add">+ Ajouter un client</button>
-</div>
+<a href="create.php" class="primary">+ Ajouter un client</a></div>
 <section class="panel" aria-label="Liste des clients">
 <form class="search"><input type="search" aria-label="Nom" placeholder="Rechercher par nom"><button>Rechercher</button></form>
 <div class="scroll">
