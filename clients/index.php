@@ -51,7 +51,9 @@ exit("Impossible de récupérer les clients.");
     <a href="edit.php?id=<?= (int) $client['id'] ?>" class="edit">
     Modifier
 </a>
-    <button class="delete">Supprimer</button>
+    <a href="delete.php?id=<?= (int) $client['id'] ?>" class="delete">
+    Supprimer
+</a>
 </td>
         </tr>
     <?php endforeach; ?>
