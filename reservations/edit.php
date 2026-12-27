@@ -202,6 +202,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
 
+
+            // Vérifier que le nouveau total couvre les paiements existants
+if (empty($errors)) {
+
+    $stmt = $pdo->prepare("
+        SELECT COALESCE(SUM(montant_centimes), 0)
+        FROM paiements
+        WHERE reservation_id = :id
+    ");
+
+    $stmt->execute([
+        'id' => $id
+    ]);
+
+    $total_paye = (int) $stmt->fetchColumn();
+
+    $nombre_jours = $debut->diff($fin)->days;
+
+    $nouveau_total = $nombre_jours * $prix_jour_centimes;
+
+    if ($nouveau_total < $total_paye) {
+
+        $errors[] = "Impossible de modifier la réservation. "
+            . "Le nouveau total est inférieur au montant déjà payé de "
+            . number_format($total_paye / 100, 2, ',', ' ')
+            . " DH.";
+    }
+}
+
             // Modifier la réservation
             if (empty($errors)) {
 
