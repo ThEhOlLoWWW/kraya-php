@@ -33,13 +33,31 @@ try {
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     try {
+        // Vérifier si le véhicule possède des réservations
         $stmt = $pdo->prepare("
-            DELETE FROM vehicules WHERE id = :id
+            SELECT COUNT(*) FROM reservations
+            WHERE vehicule_id = :id
         ");
 
         $stmt->execute(['id' => $id]);
 
-        redirect('index.php');
+        $nombreReservations = (int) $stmt->fetchColumn();
+
+        if ($nombreReservations > 0) {
+
+            $error = "Impossible de supprimer ce véhicule car il possède des réservations.";
+
+        } else {
+
+            // Supprimer le véhicule
+            $stmt = $pdo->prepare("
+                DELETE FROM vehicules WHERE id = :id
+            ");
+
+            $stmt->execute(['id' => $id]);
+
+            redirect('index.php');
+        }
 
     } catch (PDOException $e) {
 

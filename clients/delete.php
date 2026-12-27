@@ -33,13 +33,31 @@ try {
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     try {
+        // Vérifier si le client possède des réservations
         $stmt = $pdo->prepare("
-            DELETE FROM clients WHERE id = :id
+            SELECT COUNT(*) FROM reservations
+            WHERE client_id = :id
         ");
 
         $stmt->execute(['id' => $id]);
 
-        redirect('index.php');
+        $nombreReservations = (int) $stmt->fetchColumn();
+
+        if ($nombreReservations > 0) {
+
+            $error = "Impossible de supprimer ce client car il possède des réservations.";
+
+        } else {
+
+            // Supprimer le client
+            $stmt = $pdo->prepare("
+                DELETE FROM clients WHERE id = :id
+            ");
+
+            $stmt->execute(['id' => $id]);
+
+            redirect('index.php');
+        }
 
     } catch (PDOException $e) {
 
