@@ -62,13 +62,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     // Validation du prix
-    if (
-        !preg_match('/^[0-9]+(\.[0-9]{1,2})?$/', $prix_jour)
-        || $prix_jour < 200
-        || $prix_jour > 800
-    ) {
+if (!preg_match('/^[0-9]{1,3}(\.[0-9]{1,2})?$/', $prix_jour)) {
+    $errors[] = "Le format du prix est invalide.";
+} else {
+
+    $prix_jour_centimes = (int) round($prix_jour * 100);
+
+    if (filter_var($prix_jour_centimes, FILTER_VALIDATE_INT, [
+        'options' => [
+            'min_range' => 20000,
+            'max_range' => 80000
+        ]
+    ]) === false) {
         $errors[] = "Le prix doit être compris entre 200 et 800 DH.";
     }
+}
 
     // Validation du kilométrage
     if (
@@ -81,9 +89,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (empty($errors)) {
 
-        $prix_jour_centimes = (int) round($prix_jour * 100);
-
-        try {
+    try {
             $stmt = $pdo->prepare("
                 INSERT INTO vehicules
                 (immatriculation, marque, modele, annee,
