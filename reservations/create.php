@@ -12,6 +12,7 @@ $vehicule_id = '';
 $date_debut = '';
 $date_fin = '';
 $caution = '';
+$caution_centimes = 0;
 
 // Récupérer les clients et les véhicules
 try {
