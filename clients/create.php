@@ -23,9 +23,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $ville = trim($_POST['ville'] ?? '');
     $date_permis = trim($_POST['date_permis'] ?? '');
 
-    if ($nom === '' || $prenom === '') {
-        $errors[] = "Le nom et le prénom sont obligatoires.";
-    }
+    if (mb_strlen($nom) < 2 || mb_strlen($nom) > 40) {
+    $errors[] = "Le nom doit contenir entre 2 et 40 caractères.";
+}
+
+if ($prenom === '') {
+    $errors[] = "Le prénom est obligatoire.";
+}
 
     if (!preg_match('/^06[0-9]{8}$/', $telephone)) {
         $errors[] = "Le numéro de téléphone est invalide.";
@@ -119,6 +123,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 <label>
                     Nom
                     <input type="text" name="nom"
+                    minlength="2"
+           maxlength="40"
                            value="<?= e($nom) ?>" required>
                 </label>
 
