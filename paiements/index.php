@@ -7,19 +7,28 @@ $pdo = db();
 
 try {
     $stmt = $pdo->prepare("
-        SELECT
-            p.id,
-            p.date_paiement,
-            p.montant_centimes,
-            p.mode,
-            r.id AS reservation_id,
-            c.nom,
-            c.prenom
-        FROM paiements p
-        JOIN reservations r ON p.reservation_id = r.id
-        JOIN clients c ON r.client_id = c.id
-        ORDER BY p.date_paiement DESC, p.id DESC
-    ");
+    SELECT
+        p.id,
+        p.date_paiement,
+        p.montant_centimes,
+        p.mode,
+        r.id AS reservation_id,
+        c.nom,
+        c.prenom,
+
+        DATEDIFF(r.date_fin, r.date_debut)
+            * r.prix_jour_centimes
+            - (
+                SELECT SUM(p2.montant_centimes)
+                FROM paiements p2
+                WHERE p2.reservation_id = r.id
+            ) AS solde_centimes
+
+    FROM paiements p
+    JOIN reservations r ON p.reservation_id = r.id
+    JOIN clients c ON r.client_id = c.id
+    ORDER BY p.date_paiement DESC, p.id DESC
+");
 
     $stmt->execute();
 
@@ -117,8 +126,11 @@ $modes = [
                             </td>
 
                             <td>
-                                —
-                            </td>
+    <?= number_format(
+        $paiement['solde_centimes'] / 100,
+        2, ',', ' '
+    ) ?> DH
+</td>
 
                         </tr>
 
