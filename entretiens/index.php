@@ -1,78 +1,232 @@
 <?php
+
 require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../includes/functions.php';
 
 $pdo = db();
+
+$vehicule_id = $_GET['vehicule_id'] ?? '';
+
+try {
+
+    $stmt = $pdo->prepare("
+        SELECT id, marque, modele, immatriculation
+        FROM vehicules
+        ORDER BY marque, modele
+    ");
+
+    $stmt->execute();
+
+    $vehicules = $stmt->fetchAll();
+
+    $sql = "
+        SELECT
+            e.id,
+            e.type,
+            e.date_prevue,
+            e.date_realisee,
+            e.cout_centimes,
+            v.marque,
+            v.modele,
+            v.immatriculation
+        FROM entretiens e
+        JOIN vehicules v ON e.vehicule_id = v.id
+    ";
+
+    $params = [];
+
+    if ($vehicule_id !== '') {
+
+        $vehicule_id = filter_var(
+            $vehicule_id,
+            FILTER_VALIDATE_INT,
+            ['options' => ['min_range' => 1]]
+        );
+
+        if ($vehicule_id === false) {
+            exit("Identifiant du véhicule invalide.");
+        }
+
+        $sql .= " WHERE e.vehicule_id = :vehicule_id";
+
+        $params['vehicule_id'] = $vehicule_id;
+    }
+
+    $sql .= " ORDER BY e.date_prevue DESC, e.id DESC";
+
+    $stmt = $pdo->prepare($sql);
+
+    $stmt->execute($params);
+
+    $entretiens = $stmt->fetchAll();
+
+} catch (PDOException $error) {
+
+    exit("Impossible de récupérer les entretiens.");
+}
+
 ?>
 
 <!doctype html>
 <html lang="fr">
+
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Entretiens | Kraya</title>
-  <link rel="stylesheet" href="../assets/css/style.css">
-<script defer src="../assets/js/preview.js"></script>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Entretiens | Kraya</title>
+    <link rel="stylesheet" href="../assets/css/style.css">
 </head>
+
 <body>
+
 <nav aria-label="Navigation principale">
-<a class="brand" href="/Kraya-php/index.php">Kraya</a>
-<a href="/Kraya-php/index.php">Accueil</a>
-<a href="/Kraya-php/clients/index.php">Clients</a>
-<a href="/Kraya-php/vehicules/index.php">Véhicules</a>
-<a href="/Kraya-php/reservations/index.php">Réservations</a>
-<a href="/Kraya-php/paiements/index.php">Paiements</a>
-<a href="/Kraya-php/entretiens/index.php" aria-current="page">Entretiens</a>
+    <a class="brand" href="/Kraya-php/index.php">Kraya</a>
+    <a href="/Kraya-php/index.php">Accueil</a>
+    <a href="/Kraya-php/clients/index.php">Clients</a>
+    <a href="/Kraya-php/vehicules/index.php">Véhicules</a>
+    <a href="/Kraya-php/reservations/index.php">Réservations</a>
+    <a href="/Kraya-php/paiements/index.php">Paiements</a>
+    <a href="/Kraya-php/entretiens/index.php" aria-current="page">
+        Entretiens
+    </a>
 </nav>
+
 <main>
-<div class="heading">
-<h1>Entretiens</h1>
-<button class="primary" id="add">+ Ajouter un entretien</button>
-</div>
-<section class="panel" aria-label="Entretiens">
-<div class="search"><select aria-label="Filtrer par véhicule"><option value="">Tous les véhicules</option><option value="1">Dacia Logan · 48213-A-6</option><option value="2">Renault Clio 5 · 51877-B-6</option><option value="3">Peugeot 208 · 60342-A-6</option><option value="4">Hyundai Accent · 37129-D-6</option><option value="5">Dacia Duster · 55901-B-6</option><option value="6">Toyota Corolla Hybride · 62458-A-6</option></select></div>
-<div class="scroll">
-<table>
-<thead><tr><th scope="col">Véhicule</th><th scope="col">Intervention</th><th scope="col">Date prévue</th><th scope="col">Date de réalisation</th><th scope="col">Coût</th></tr></thead>
-<tbody>
-<tr><td>Toyota Corolla Hybride · 62458-A-6</td><td>Révision</td><td>15/03/2027</td><td><span class="badge en_cours">À venir</span></td><td>1 200 DH</td></tr>
-<tr><td>Hyundai Accent · 37129-D-6</td><td>Courroie distribution</td><td>08/01/2027</td><td><span class="badge en_cours">À venir</span></td><td>2 500 DH</td></tr>
-<tr><td>Dacia Logan · 48213-A-6</td><td>Vidange</td><td>02/01/2027</td><td><span class="badge en_cours">À venir</span></td><td>450 DH</td></tr>
-<tr><td>Peugeot 208 · 60342-A-6</td><td>Contrôle technique</td><td>28/12/2026</td><td><span class="badge en_cours">À venir</span></td><td>300 DH</td></tr>
-<tr><td>Renault Clio 5 · 51877-B-6</td><td>Vidange</td><td>18/11/2026</td><td>18/11/2026</td><td>400 DH</td></tr>
-<tr><td>Dacia Duster · 55901-B-6</td><td>Freins</td><td>05/11/2026</td><td>05/11/2026</td><td>650 DH</td></tr>
-<tr><td>Toyota Corolla Hybride · 62458-A-6</td><td>Révision</td><td>28/10/2026</td><td>29/10/2026</td><td>1 200 DH</td></tr>
-<tr><td>Hyundai Accent · 37129-D-6</td><td>Pneus</td><td>05/10/2026</td><td>06/10/2026</td><td>1 800 DH</td></tr>
-<tr><td>Dacia Logan · 48213-A-6</td><td>Vidange</td><td>20/09/2026</td><td>20/09/2026</td><td>450 DH</td></tr></tbody>
-</table>
-</div>
-<p id="empty" hidden>Aucun résultat.</p>
-</section>
-<dialog id="editor">
-<h2>Ajouter un entretien</h2>
-<form>
-<div class="fields">
-<label>Véhicule<select name="vehicule_id" required><option value="">Choisir…</option><option value="1">Dacia Logan · 48213-A-6</option><option value="2">Renault Clio 5 · 51877-B-6</option><option value="3">Peugeot 208 · 60342-A-6</option><option value="4">Hyundai Accent · 37129-D-6</option><option value="5">Dacia Duster · 55901-B-6</option><option value="6">Toyota Corolla Hybride · 62458-A-6</option></select></label>
-<label>Intervention<input name="type" type="text"  required></label>
-<label>Date prévue<input name="date_prevue" type="date"  required></label>
-<label>Date de réalisation<input name="date_realisee" type="date"  ></label>
-<label>Coût (centimes)<input name="cout_centimes" type="number" min="0" required></label>
-</div>
-<p>Mode aperçu · Les modifications ne seront pas enregistrées.</p>
-<div class="actions">
-<button class="primary">Enregistrer</button>
-<button type="button" class="cancel">Annuler</button>
-</div>
-</form>
-</dialog>
-<dialog id="confirmation">
-<h2>Confirmer la suppression</h2>
-<p></p>
-<div class="actions">
-<button class="delete">Supprimer</button>
-<button class="cancel">Annuler</button>
-</div>
-</dialog>
+
+    <div class="heading">
+
+        <h1>Entretiens</h1>
+
+        <a href="create.php" class="primary">
+            + Ajouter un entretien
+        </a>
+
+    </div>
+
+    <section class="panel" aria-label="Entretiens">
+
+        <form method="GET" class="search">
+
+            <select name="vehicule_id" aria-label="Filtrer par véhicule">
+
+                <option value="">Tous les véhicules</option>
+
+                <?php foreach ($vehicules as $vehicule): ?>
+
+                    <option
+                        value="<?= (int) $vehicule['id'] ?>"
+                        <?= $vehicule_id == $vehicule['id']
+                            ? 'selected' : '' ?>
+                    >
+                        <?= e($vehicule['marque']) ?>
+                        <?= e($vehicule['modele']) ?>
+                        ·
+                        <?= e($vehicule['immatriculation']) ?>
+                    </option>
+
+                <?php endforeach; ?>
+
+            </select>
+
+            <button type="submit" class="primary">
+                Filtrer
+            </button>
+
+            <a href="index.php" class="cancel">
+                Réinitialiser
+            </a>
+
+        </form>
+
+        <div class="scroll">
+
+            <table>
+
+                <thead>
+                    <tr>
+                        <th scope="col">Véhicule</th>
+                        <th scope="col">Intervention</th>
+                        <th scope="col">Date prévue</th>
+                        <th scope="col">Date de réalisation</th>
+                        <th scope="col">Coût</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+
+                    <?php foreach ($entretiens as $entretien): ?>
+
+                        <tr>
+
+                            <td>
+                                <?= e($entretien['marque']) ?>
+                                <?= e($entretien['modele']) ?>
+
+                                <small>
+                                    <?= e($entretien['immatriculation']) ?>
+                                </small>
+                            </td>
+
+                            <td>
+                                <?= e(ucfirst($entretien['type'])) ?>
+                            </td>
+
+                            <td>
+                                <?= date(
+                                    'd/m/Y',
+                                    strtotime($entretien['date_prevue'])
+                                ) ?>
+                            </td>
+
+                            <td>
+
+                                <?php if ($entretien['date_realisee']): ?>
+
+                                    <?= date(
+                                        'd/m/Y',
+                                        strtotime($entretien['date_realisee'])
+                                    ) ?>
+
+                                <?php else: ?>
+
+                                    <span class="badge en_cours">
+                                        Non réalisé
+                                    </span>
+
+                                <?php endif; ?>
+
+                            </td>
+
+                            <td>
+                                <?= number_format(
+                                    $entretien['cout_centimes'] / 100,
+                                    2, ',', ' '
+                                ) ?> DH
+                            </td>
+
+                        </tr>
+
+                    <?php endforeach; ?>
+
+                    <?php if (empty($entretiens)): ?>
+
+                        <tr>
+                            <td colspan="5">
+                                Aucun entretien trouvé.
+                            </td>
+                        </tr>
+
+                    <?php endif; ?>
+
+                </tbody>
+
+            </table>
+
+        </div>
+
+    </section>
+
 </main>
+
 </body>
 </html>
