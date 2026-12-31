@@ -117,4 +117,12 @@ class Reservation {
     public function prixTotal() :int {
         return $this->nbJours() * $this->prixJourCentimes;
     }
+
+    public function resteAPayer(int $dejaPaye): int {
+        if ($dejaPaye < 0) {
+            throw new Exception("Le montant déjà payé ne peut pas être négatif.");
+        }
+
+        return $this->prixTotal() - $dejaPaye;
+    }
 }

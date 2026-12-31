@@ -2,40 +2,117 @@
 
 require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../includes/functions.php';
+require_once __DIR__ . '/../classes/Paiement.php';
 
 $pdo = db();
 
 try {
     $stmt = $pdo->prepare("
-    SELECT
-        p.id,
-        p.date_paiement,
-        p.montant_centimes,
-        p.mode,
-        r.id AS reservation_id,
-        c.nom,
-        c.prenom,
+        SELECT
+            p.id,
+            p.date_paiement,
+            p.montant_centimes,
+            p.mode,
 
-        DATEDIFF(r.date_fin, r.date_debut)
-            * r.prix_jour_centimes
-            - (
+            r.id AS reservation_id,
+            r.date_debut,
+            r.date_fin,
+            r.prix_jour_centimes,
+            r.caution_centimes,
+            r.statut,
+            r.date_creation,
+
+            c.id AS client_id,
+            c.nom,
+            c.prenom,
+            c.telephone,
+            c.email,
+            c.ville,
+            c.date_permis,
+
+            v.id AS vehicule_id,
+            v.immatriculation,
+            v.marque,
+            v.modele,
+            v.annee,
+            v.carburant,
+            v.couleur,
+            v.prix_jour_centimes AS prix_vehicule,
+            v.kilometrage,
+
+            (
                 SELECT SUM(p2.montant_centimes)
                 FROM paiements p2
                 WHERE p2.reservation_id = r.id
-            ) AS solde_centimes
+            ) AS total_paye
 
-    FROM paiements p
-    JOIN reservations r ON p.reservation_id = r.id
-    JOIN clients c ON r.client_id = c.id
-    ORDER BY p.date_paiement DESC, p.id DESC
-");
+        FROM paiements p
+        JOIN reservations r ON p.reservation_id = r.id
+        JOIN clients c ON r.client_id = c.id
+        JOIN vehicules v ON r.vehicule_id = v.id
+        ORDER BY p.date_paiement DESC, p.id DESC
+    ");
 
     $stmt->execute();
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-    $paiements = $stmt->fetchAll();
+    $paiements = [];
+    $soldes = [];
 
+    foreach ($rows as $row) {
+        $client = new Client(
+            $row['nom'],
+            $row['prenom'],
+            $row['telephone'],
+            $row['email'],
+            $row['ville'],
+            $row['date_permis'],
+            $row['client_id']
+        );
+
+        $vehicule = new Vehicule(
+            $row['immatriculation'],
+            $row['marque'],
+            $row['modele'],
+            $row['annee'],
+            $row['carburant'],
+            $row['couleur'],
+            $row['prix_vehicule'],
+            $row['kilometrage'],
+            $row['vehicule_id']
+        );
+
+        $reservation = new Reservation(
+            $client,
+            $vehicule,
+            $row['date_debut'],
+            $row['date_fin'],
+            $row['prix_jour_centimes'],
+            $row['caution_centimes'],
+            $row['statut'],
+            $row['date_creation'],
+            $row['reservation_id']
+        );
+
+        // Le total inclut déjà le paiement de cette ligne.
+        $totalPaye = (int) $row['total_paye'];
+        $dejaPaye = $totalPaye - $row['montant_centimes'];
+
+        $paiements[] = new Paiement(
+            $reservation,
+            $row['date_paiement'],
+            $row['montant_centimes'],
+            $row['mode'],
+            $dejaPaye,
+            $row['id']
+        );
+
+        $soldes[$reservation->getId()] = $reservation->resteAPayer($totalPaye);
+    }
 } catch (PDOException $error) {
     exit("Impossible de récupérer les paiements.");
+} catch (Exception $error) {
+    exit(e($error->getMessage()));
 }
 
 $modes = [
@@ -99,39 +176,38 @@ $modes = [
 
                     <?php foreach ($paiements as $paiement): ?>
 
+                        <?php $reservation = $paiement->getReservation(); ?>
+
                         <tr>
-
                             <td>
-                                <?= date('d/m/Y', strtotime($paiement['date_paiement'])) ?>
+                                <?= date('d/m/Y', strtotime($paiement->getDatePaiement())) ?>
                             </td>
 
                             <td>
-                                <?= (int) $paiement['reservation_id'] ?>
+                                <?= (int) $reservation->getId() ?>
                             </td>
 
                             <td>
-                                <?= e($paiement['prenom']) ?>
-                                <?= e($paiement['nom']) ?>
+                                <?= e($reservation->getClient()->nomComplet()) ?>
                             </td>
 
                             <td>
-                                <?= e($modes[$paiement['mode']]) ?>
+                                <?= e($modes[$paiement->getMode()]) ?>
                             </td>
 
                             <td>
                                 <?= number_format(
-                                    $paiement['montant_centimes'] / 100,
+                                    $paiement->getMontantCentimes() / 100,
                                     2, ',', ' '
                                 ) ?> DH
                             </td>
 
                             <td>
-    <?= number_format(
-        $paiement['solde_centimes'] / 100,
-        2, ',', ' '
-    ) ?> DH
-</td>
-
+                                <?= number_format(
+                                    $soldes[$reservation->getId()] / 100,
+                                    2, ',', ' '
+                                ) ?> DH
+                            </td>
                         </tr>
 
                     <?php endforeach; ?>

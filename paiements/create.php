@@ -2,11 +2,48 @@
 
 require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../includes/functions.php';
+require_once __DIR__ . '/../classes/Paiement.php';
+
+function chargerReservation(PDO $pdo, int $id): Reservation
+{
+    // Verrouiller la réservation jusqu'à la fin de la transaction.
+    $stmt = $pdo->prepare("
+        SELECT r.*, c.nom, c.prenom, c.telephone, c.email, c.ville, c.date_permis,
+               v.immatriculation, v.marque, v.modele, v.annee, v.carburant,
+               v.couleur, v.prix_jour_centimes AS prix_vehicule, v.kilometrage
+        FROM reservations r
+        JOIN clients c ON c.id = r.client_id
+        JOIN vehicules v ON v.id = r.vehicule_id
+        WHERE r.id = :id AND r.statut != 'annulee'
+        FOR UPDATE
+    ");
+    $stmt->execute(['id' => $id]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    if (!$row) {
+        throw new Exception("Réservation introuvable ou annulée.");
+    }
+
+    $client = new Client(
+        $row['nom'], $row['prenom'], $row['telephone'], $row['email'],
+        $row['ville'], $row['date_permis'], $row['client_id']
+    );
+
+    $vehicule = new Vehicule(
+        $row['immatriculation'], $row['marque'], $row['modele'], $row['annee'],
+        $row['carburant'], $row['couleur'], $row['prix_vehicule'],
+        $row['kilometrage'], $row['vehicule_id']
+    );
+
+    return new Reservation(
+        $client, $vehicule, $row['date_debut'], $row['date_fin'],
+        $row['prix_jour_centimes'], $row['caution_centimes'],
+        $row['statut'], $row['date_creation'], $row['id']
+    );
+}
 
 $pdo = db();
-
 $errors = [];
-
 $reservation_id = '';
 $montant_centimes = '';
 $date_paiement = date('Y-m-d');
@@ -19,133 +56,61 @@ $modes = [
 ];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-
     $reservation_id = filter_input(INPUT_POST, 'reservation_id', FILTER_VALIDATE_INT);
     $montant_centimes = filter_input(INPUT_POST, 'montant_centimes', FILTER_VALIDATE_INT);
     $date_paiement = trim(filter_input(INPUT_POST, 'date_paiement') ?: '');
     $mode = trim(filter_input(INPUT_POST, 'mode') ?: '');
 
-    if (!$reservation_id || $reservation_id <= 0) {
-        $errors[] = "Veuillez sélectionner une réservation valide.";
-    }
-
-    if (!$montant_centimes || $montant_centimes <= 0
-        || $montant_centimes > 2147483647) {
-        $errors[] = "Le montant doit être un entier positif valide.";
-    }
-
-    $date = DateTime::createFromFormat('Y-m-d', $date_paiement);
-
-    if (!$date || $date->format('Y-m-d') !== $date_paiement
-        || $date_paiement < '1000-01-01') {
-        $errors[] = "La date du paiement est invalide.";
-    }
-
-    if (!isset($modes[$mode])) {
-        $errors[] = "Veuillez sélectionner un mode de paiement valide.";
-    }
-
-    if (empty($errors)) {
-
-        try {
-
-            $pdo->beginTransaction();
-
-            $stmt = $pdo->prepare("
-                SELECT
-                    id,
-                    DATEDIFF(date_fin, date_debut)
-                        * prix_jour_centimes AS total_centimes
-                FROM reservations
-                WHERE id = :id
-                AND statut != 'annulee'
-                FOR UPDATE
-            ");
-
-            $stmt->execute([
-                'id' => $reservation_id
-            ]);
-
-            $reservation = $stmt->fetch();
-
-            if (!$reservation) {
-
-                $errors[] = "Réservation introuvable ou annulée.";
-
-            } else {
-
-                $stmt = $pdo->prepare("
-                    SELECT COALESCE(SUM(montant_centimes), 0)
-                    FROM paiements
-                    WHERE reservation_id = :reservation_id
-                ");
-
-                $stmt->execute([
-                    'reservation_id' => $reservation_id
-                ]);
-
-                $total_paye = $stmt->fetchColumn();
-
-                $solde = $reservation['total_centimes'] - $total_paye;
-
-                if ($solde <= 0) {
-
-                    $errors[] = "Cette réservation est déjà réglée.";
-
-                } elseif ($montant_centimes > $solde) {
-
-                    $errors[] = "Le montant dépasse le solde restant de "
-                        . number_format($solde / 100, 2, ',', ' ')
-                        . " DH.";
-                }
-            }
-
-            if (empty($errors)) {
-
-                $stmt = $pdo->prepare("
-                    INSERT INTO paiements
-                    (
-                        reservation_id,
-                        date_paiement,
-                        montant_centimes,
-                        mode
-                    )
-                    VALUES
-                    (
-                        :reservation_id,
-                        :date_paiement,
-                        :montant_centimes,
-                        :mode
-                    )
-                ");
-
-                $stmt->execute([
-                    'reservation_id' => $reservation_id,
-                    'date_paiement' => $date_paiement,
-                    'montant_centimes' => $montant_centimes,
-                    'mode' => $mode
-                ]);
-
-                $pdo->commit();
-
-                redirect('index.php');
-
-            } else {
-
-                $pdo->rollBack();
-            }
-
-        } catch (PDOException $error) {
-
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-
-            $errors[] = "Impossible d'ajouter le paiement.";
+    try {
+        if ($reservation_id <= 0) {
+            throw new Exception("Veuillez sélectionner une réservation valide.");
         }
+
+        if (!is_int($montant_centimes) || $montant_centimes > 2147483647) {
+            throw new Exception("Le montant doit être un entier valide en centimes.");
+        }
+
+        $pdo->beginTransaction();
+        $reservation = chargerReservation($pdo, $reservation_id);
+
+        // Relire le total au moment de l'enregistrement.
+        $stmt = $pdo->prepare("
+            SELECT COALESCE(SUM(montant_centimes), 0)
+            FROM paiements
+            WHERE reservation_id = :id
+        ");
+        $stmt->execute(['id' => $reservation_id]);
+        $dejaPaye = (int) $stmt->fetchColumn();
+
+        $paiement = new Paiement(
+            $reservation, $date_paiement, $montant_centimes, $mode, $dejaPaye
+        );
+
+        $stmt = $pdo->prepare("
+            INSERT INTO paiements (reservation_id, date_paiement, montant_centimes, mode)
+            VALUES (:reservation_id, :date_paiement, :montant_centimes, :mode)
+        ");
+        $stmt->execute([
+            'reservation_id' => $reservation->getId(),
+            'date_paiement' => $paiement->getDatePaiement(),
+            'montant_centimes' => $paiement->getMontantCentimes(),
+            'mode' => $paiement->getMode()
+        ]);
+
+        $pdo->commit();
+        redirect('index.php');
+    } catch (Exception $error) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+
+        $errors[] = $error instanceof PDOException
+            ? "Impossible d'ajouter le paiement."
+            : $error->getMessage();
     }
 }
 
+// Afficher uniquement les réservations avec un solde positif.
 try {
 
     $stmt = $pdo->prepare("
