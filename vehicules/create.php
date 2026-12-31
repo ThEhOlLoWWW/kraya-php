@@ -2,6 +2,8 @@
 
 require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../includes/functions.php';
+require_once __DIR__ . '/../classes/Vehicule.php';
+
 
 $pdo = db();
 
@@ -27,98 +29,63 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $prix_jour = trim($_POST['prix_jour'] ?? '');
     $kilometrage = trim($_POST['kilometrage'] ?? '');
 
-    // Validation de l'immatriculation
-    if (!preg_match('/^[0-9]{5}-[A-Z]-[0-9]$/', $immatriculation)) {
-        $errors[] = "L'immatriculation est invalide. Exemple : 12345-A-6.";
+    if (filter_var($annee, FILTER_VALIDATE_INT) === false) {
+        $errors[] = "L'année doit être un entier.";
     }
 
-    // Validation de la marque
-    if ($marque === '' || mb_strlen($marque) > 50) {
-        $errors[] = "La marque est obligatoire (50 caractères maximum).";
+    if (!preg_match('/^[0-9]{1,3}(\.[0-9]{1,2})?$/', $prix_jour)) {
+        $errors[] = "Le format du prix est invalide.";
+    } else {
+        $prix_jour_centimes = (int) round($prix_jour * 100);
     }
 
-    // Validation du modèle
-    if ($modele === '' || mb_strlen($modele) > 100) {
-        $errors[] = "Le modèle est obligatoire (100 caractères maximum).";
-    }
-
-    // Validation de l'année
-    if (
-        filter_var($annee, FILTER_VALIDATE_INT) === false
-        || $annee < 1901
-        || $annee > 2155
-    ) {
-        $errors[] = "L'année est invalide.";
-    }
-
-    // Validation du carburant
-    if ($carburant === '' || mb_strlen($carburant) > 30) {
-        $errors[] = "Le carburant est obligatoire (30 caractères maximum).";
-    }
-
-    // Validation de la couleur
-    if ($couleur === '' || mb_strlen($couleur) > 30) {
-        $errors[] = "La couleur est obligatoire (30 caractères maximum).";
-    }
-
-    // Validation du prix
-if (!preg_match('/^[0-9]{1,3}(\.[0-9]{1,2})?$/', $prix_jour)) {
-    $errors[] = "Le format du prix est invalide.";
-} else {
-
-    $prix_jour_centimes = (int) round($prix_jour * 100);
-
-    if (filter_var($prix_jour_centimes, FILTER_VALIDATE_INT, [
-        'options' => [
-            'min_range' => 20000,
-            'max_range' => 80000
-        ]
-    ]) === false) {
-        $errors[] = "Le prix doit être compris entre 200 et 800 DH.";
-    }
-}
-
-    // Validation du kilométrage
-    if (
-        filter_var($kilometrage, FILTER_VALIDATE_INT) === false
-        || $kilometrage < 0
-        || $kilometrage > 2147483647
-    ) {
-        $errors[] = "Le kilométrage doit être un entier positif ou nul valide.";
+    if (filter_var($kilometrage, FILTER_VALIDATE_INT) === false) {
+        $errors[] = "Le kilométrage doit être un entier.";
     }
 
     if (empty($errors)) {
+        try {
+            $vehicule = new Vehicule(
+                $immatriculation,
+                $marque,
+                $modele,
+                $annee,
+                $carburant,
+                $couleur,
+                $prix_jour_centimes,
+                $kilometrage,
+            );
 
-    try {
             $stmt = $pdo->prepare("
                 INSERT INTO vehicules
                 (immatriculation, marque, modele, annee,
-                 carburant, couleur, prix_jour_centimes, kilometrage)
+                    carburant, couleur, prix_jour_centimes, kilometrage)
                 VALUES
                 (:immatriculation, :marque, :modele, :annee,
-                 :carburant, :couleur, :prix_jour_centimes, :kilometrage)
+                    :carburant, :couleur, :prix_jour_centimes, :kilometrage)
             ");
 
             $stmt->execute([
-                'immatriculation' => $immatriculation,
-                'marque' => $marque,
-                'modele' => $modele,
-                'annee' => $annee,
-                'carburant' => $carburant,
-                'couleur' => $couleur,
-                'prix_jour_centimes' => $prix_jour_centimes,
-                'kilometrage' => $kilometrage
+                'immatriculation' => $vehicule->getImmatriculation(),
+                'marque' => $vehicule->getMarque(),
+                'modele' => $vehicule->getModele(),
+                'annee' => $vehicule->getAnnee(),
+                'carburant' => $vehicule->getCarburant(),
+                'couleur' => $vehicule->getCouleur(),
+                'prix_jour_centimes' => $vehicule->getPrixJourCentimes(),
+                'kilometrage' => $vehicule->getKilometrage()
             ]);
 
             redirect('index.php');
 
         } catch (PDOException $error) {
-
             if (($error->errorInfo[1] ?? null) === 1062) {
                 $errors[] = "Cette immatriculation existe déjà.";
             } else {
                 $errors[] = "Impossible d'ajouter le véhicule.";
             }
+        } catch (Exception $e){
+            $errors [] = $e->getMessage();
         }
     }
 }

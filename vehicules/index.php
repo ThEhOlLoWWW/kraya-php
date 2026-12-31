@@ -1,15 +1,37 @@
 <?php
 require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../includes/functions.php';
+require_once __DIR__ . '/../classes/Vehicule.php';
+
 
 $pdo = db();
 
 try {
     $stmt = $pdo->prepare("SELECT * FROM vehicules ORDER BY id");
     $stmt->execute();
-    $vehicules = $stmt->fetchAll();
+    $rows = $stmt->fetchAll();
+
+    $vehicules = [];
+
+    foreach ($rows as $row){
+        $vehicule = new Vehicule(
+            $row['immatriculation'],
+            $row['marque'],
+            $row['modele'],
+            $row['annee'],
+            $row['carburant'],
+            $row['couleur'],
+            $row['prix_jour_centimes'],
+            $row['kilometrage'],
+            $row['id'],
+        );
+        $vehicules[] = $vehicule;
+    }
+
 } catch (PDOException $error) {
     exit("Impossible de récupérer les véhicules.");
+} catch (Exception $e){
+    exit($e->getMessage());
 }
 ?>
 
@@ -44,18 +66,18 @@ try {
 <tbody>
     <?php foreach ($vehicules as $vehicule): ?>
         <tr>
-            <td><?= e($vehicule['marque']) ?> <?= e($vehicule['modele']) ?></td>
-            <td><?= e($vehicule['immatriculation']) ?></td>
-            <td><?= e($vehicule['annee']) ?></td>
-            <td><?= e($vehicule['carburant']) ?></td>
-            <td><?= e($vehicule['kilometrage']) ?> km</td>
-            <td><?= $vehicule['prix_jour_centimes'] / 100 ?> DH</td>
+            <td><?= e($vehicule->getMarque()) ?> <?= e($vehicule->getModele()) ?></td>
+            <td><?= e($vehicule->getImmatriculation()) ?></td>
+            <td><?= e($vehicule->getAnnee()) ?></td>
+            <td><?= e($vehicule->getCarburant()) ?></td>
+            <td><?= e($vehicule->getKilometrage()) ?> km</td>
+            <td><?= $vehicule->getPrixJourCentimes() / 100 ?> DH</td>
             <td>
-                <a href="edit.php?id=<?= (int) $vehicule['id'] ?>" class="edit">
+                <a href="edit.php?id=<?= (int) $vehicule->getId() ?>" class="edit">
                     Modifier
                 </a>
 
-                <a href="delete.php?id=<?= (int) $vehicule['id'] ?>" class="delete">
+                <a href="delete.php?id=<?= (int) $vehicule->getId() ?>" class="delete">
                     Supprimer
                 </a>
             </td>
