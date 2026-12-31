@@ -2,6 +2,7 @@
 
 require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../includes/functions.php';
+require_once __DIR__ . '/../classes/Client.php';
 
 $pdo = db();
 
@@ -23,33 +24,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $ville = trim($_POST['ville'] ?? '');
     $date_permis = trim($_POST['date_permis'] ?? '');
 
-    if (mb_strlen($nom) < 2 || mb_strlen($nom) > 40) {
-    $errors[] = "Le nom doit contenir entre 2 et 40 caractères.";
-}
-
-if ($prenom === '') {
-    $errors[] = "Le prénom est obligatoire.";
-}
-
-    if (!preg_match('/^06[0-9]{8}$/', $telephone)) {
-        $errors[] = "Le numéro de téléphone est invalide.";
-    }
-
-    if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
-        $errors[] = "L'adresse email est invalide.";
-    }
-
-    if ($date_permis !== '') {
-        $date = DateTime::createFromFormat('!Y-m-d', $date_permis);
-
-        if (!$date || $date->format('Y-m-d') !== $date_permis) {
-            $errors[] = "La date du permis est invalide.";
-        }
-    }
-
-    if (empty($errors)) {
-
         try {
+            $client = new Client(
+            $nom,
+            $prenom,
+            $telephone,
+            $email,
+            $ville,
+            $date_permis,
+        );
+
             $stmt = $pdo->prepare("
                 INSERT INTO clients
                 (nom, prenom, telephone, email, ville, date_permis)
@@ -58,25 +42,25 @@ if ($prenom === '') {
             ");
 
             $stmt->execute([
-                'nom' => $nom,
-                'prenom' => $prenom,
-                'telephone' => $telephone,
-                'email' => $email === '' ? null : $email,
-                'ville' => $ville === '' ? null : $ville,
-                'date_permis' => $date_permis === '' ? null : $date_permis
+                'nom' => $client->getNom(),
+                'prenom' => $client->getPrenom(),
+                'telephone' => $client->getTelephone(),
+                'email' => $client->getEmail() === '' ? null : $client->getEmail(),
+                'ville' => $client->getVille() === '' ? null : $client->getVille(),
+                'date_permis' => $client->getDatePermis() === '' ? null : $client->getDatePermis()
             ]);
 
             redirect('index.php');
 
         } catch (PDOException $error) {
-
             if (($error->errorInfo[1] ?? null) === 1062) {
                 $errors[] = "Ce numéro de téléphone existe déjà.";
             } else {
                 $errors[] = "Impossible d'ajouter le client.";
             }
+        } catch (Exception $e){
+            $errors[] = $e->getMessage();
         }
-    }
 }
 ?>
 

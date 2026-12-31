@@ -2,6 +2,8 @@
 
 require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../includes/functions.php';
+require_once __DIR__ . '/../classes/Client.php';
+
 
 $pdo = db();
 
@@ -20,22 +22,33 @@ try {
 
     $stmt->execute(['id' => $id]);
 
-    $client = $stmt->fetch();
+    $row = $stmt->fetch();
 
-    if (!$client) {
+    if (!$row) {
         exit("Client introuvable.");
     }
 
+    $client = new Client(
+        $row['nom'],
+        $row['prenom'],
+        $row['telephone'],
+        $row['email'],
+        $row['ville'],
+        $row['date_permis'],
+        $row['id'],
+    );
 } catch (PDOException $error) {
     exit("Impossible de récupérer le client.");
+} catch (Exception $e) {
+    exit($e->getMessage());
 }
 
-$nom = $client['nom'];
-$prenom = $client['prenom'];
-$telephone = $client['telephone'];
-$email = $client['email'] ?? '';
-$ville = $client['ville'] ?? '';
-$date_permis = $client['date_permis'] ?? '';
+$nom = $client->getNom();
+$prenom = $client->getPrenom();
+$telephone = $client->getTelephone();
+$email = $client->getEmail() ?? '';
+$ville = $client->getVille() ?? '';
+$date_permis = $client->getDatePermis() ?? '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
@@ -46,64 +59,49 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $ville = trim($_POST['ville'] ?? '');
     $date_permis = trim($_POST['date_permis'] ?? '');
 
-    if (mb_strlen($nom) < 2 || mb_strlen($nom) > 40) {
-    $errors[] = "Le nom doit contenir entre 2 et 40 caractères.";
-}
+    try {
 
-if ($prenom === '') {
-    $errors[] = "Le prénom est obligatoire.";
-}
+        $client = new Client(
+            $nom,
+            $prenom,
+            $telephone,
+            $email === '' ? null : $email,
+            $ville === '' ? null : $ville,
+            $date_permis === '' ? null : $date_permis,
+            $id
+        );
 
-    if (!preg_match('/^06[0-9]{8}$/', $telephone)) {
-        $errors[] = "Le numéro de téléphone est invalide.";
-    }
+        $stmt = $pdo->prepare("
+            UPDATE clients
+            SET nom = :nom,
+                prenom = :prenom,
+                telephone = :telephone,
+                email = :email,
+                ville = :ville,
+                date_permis = :date_permis
+            WHERE id = :id
+        ");
 
-    if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
-        $errors[] = "L'adresse email est invalide.";
-    }
+        $stmt->execute([
+            'nom' => $client->getNom(),
+            'prenom' => $client->getPrenom(),
+            'telephone' => $client->getTelephone(),
+            'email' => $client->getEmail(),
+            'ville' => $client->getVille(),
+            'date_permis' => $client->getDatePermis(),
+            'id' => $client->getId()
+        ]);
 
-    if ($date_permis !== '') {
-        $date = DateTime::createFromFormat('!Y-m-d', $date_permis);
+        redirect('index.php');
+    } catch (PDOException $error) {
 
-        if (!$date || $date->format('Y-m-d') !== $date_permis) {
-            $errors[] = "La date du permis est invalide.";
+        if (($error->errorInfo[1] ?? null) === 1062) {
+            $errors[] = "Ce numéro de téléphone existe déjà.";
+        } else {
+            $errors[] = "Impossible de modifier le client.";
         }
-    }
-
-    if (empty($errors)) {
-
-        try {
-            $stmt = $pdo->prepare("
-                UPDATE clients
-                SET nom = :nom,
-                    prenom = :prenom,
-                    telephone = :telephone,
-                    email = :email,
-                    ville = :ville,
-                    date_permis = :date_permis
-                WHERE id = :id
-            ");
-
-            $stmt->execute([
-                'nom' => $nom,
-                'prenom' => $prenom,
-                'telephone' => $telephone,
-                'email' => $email === '' ? null : $email,
-                'ville' => $ville === '' ? null : $ville,
-                'date_permis' => $date_permis === '' ? null : $date_permis,
-                'id' => $id
-            ]);
-
-            redirect('index.php');
-
-        } catch (PDOException $error) {
-
-            if (($error->errorInfo[1] ?? null) === 1062) {
-                $errors[] = "Ce numéro de téléphone existe déjà.";
-            } else {
-                $errors[] = "Impossible de modifier le client.";
-            }
-        }
+    } catch (Exception $e) {
+        $errors[] = $e->getMessage();
     }
 }
 ?>
@@ -120,93 +118,94 @@ if ($prenom === '') {
 
 <body>
 
-<nav aria-label="Navigation principale">
-    <a class="brand" href="/Kraya-php/index.php">Kraya</a>
-    <a href="/Kraya-php/index.php">Accueil</a>
-    <a href="/Kraya-php/clients/index.php" aria-current="page">Clients</a>
-    <a href="/Kraya-php/vehicules/index.php">Véhicules</a>
-    <a href="/Kraya-php/reservations/index.php">Réservations</a>
-    <a href="/Kraya-php/paiements/index.php">Paiements</a>
-    <a href="/Kraya-php/entretiens/index.php">Entretiens</a>
-</nav>
+    <nav aria-label="Navigation principale">
+        <a class="brand" href="/Kraya-php/index.php">Kraya</a>
+        <a href="/Kraya-php/index.php">Accueil</a>
+        <a href="/Kraya-php/clients/index.php" aria-current="page">Clients</a>
+        <a href="/Kraya-php/vehicules/index.php">Véhicules</a>
+        <a href="/Kraya-php/reservations/index.php">Réservations</a>
+        <a href="/Kraya-php/paiements/index.php">Paiements</a>
+        <a href="/Kraya-php/entretiens/index.php">Entretiens</a>
+    </nav>
 
-<main>
+    <main>
 
-    <div class="heading">
-        <h1>Modifier un client</h1>
-    </div>
+        <div class="heading">
+            <h1>Modifier un client</h1>
+        </div>
 
-    <section class="panel">
+        <section class="panel">
 
-        <?php foreach ($errors as $error): ?>
-            <p role="alert" style="color: red;">
-                <?= e($error) ?>
-            </p>
-        <?php endforeach; ?>
+            <?php foreach ($errors as $error): ?>
+                <p role="alert" style="color: red;">
+                    <?= e($error) ?>
+                </p>
+            <?php endforeach; ?>
 
-        <form method="POST">
+            <form method="POST">
 
-            <div class="fields">
+                <div class="fields">
 
-                <label>
-                    Nom
-                    <input type="text" name="nom" 
-                    minlength="2"
-           maxlength="40"
-                           value="<?= e($nom) ?>" required>
-                </label>
+                    <label>
+                        Nom
+                        <input type="text" name="nom"
+                            minlength="2"
+                            maxlength="40"
+                            value="<?= e($nom) ?>" required>
+                    </label>
 
-                <label>
-                    Prénom
-                    <input type="text" name="prenom"
-                           value="<?= e($prenom) ?>" required>
-                </label>
+                    <label>
+                        Prénom
+                        <input type="text" name="prenom"
+                            value="<?= e($prenom) ?>" required>
+                    </label>
 
-                <label>
-                    Téléphone
-                    <input type="tel" name="telephone"
-                           pattern="06[0-9]{8}"
-                           placeholder="06XXXXXXXX"
-                           value="<?= e($telephone) ?>" required>
-                </label>
+                    <label>
+                        Téléphone
+                        <input type="tel" name="telephone"
+                            pattern="06[0-9]{8}"
+                            placeholder="06XXXXXXXX"
+                            value="<?= e($telephone) ?>" required>
+                    </label>
 
-                <label>
-                    Email
-                    <input type="email" name="email"
-                           value="<?= e($email) ?>">
-                </label>
+                    <label>
+                        Email
+                        <input type="email" name="email"
+                            value="<?= e($email) ?>">
+                    </label>
 
-                <label>
-                    Ville
-                    <input type="text" name="ville"
-                           value="<?= e($ville) ?>">
-                </label>
+                    <label>
+                        Ville
+                        <input type="text" name="ville"
+                            value="<?= e($ville) ?>">
+                    </label>
 
-                <label>
-                    Date du permis
-                    <input type="date" name="date_permis"
-                           value="<?= e($date_permis) ?>">
-                </label>
+                    <label>
+                        Date du permis
+                        <input type="date" name="date_permis"
+                            value="<?= e($date_permis) ?>">
+                    </label>
 
-            </div>
+                </div>
 
-            <div class="actions">
+                <div class="actions">
 
-                <button type="submit" class="primary">
-                    Enregistrer
-                </button>
+                    <button type="submit" class="primary">
+                        Enregistrer
+                    </button>
 
-                <a href="index.php" class="cancel">
-                    Annuler
-                </a>
+                    <a href="index.php" class="cancel">
+                        Annuler
+                    </a>
 
-            </div>
+                </div>
 
-        </form>
+            </form>
 
-    </section>
+        </section>
 
-</main>
+    </main>
 
 </body>
+
 </html>

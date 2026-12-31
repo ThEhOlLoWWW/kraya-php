@@ -2,44 +2,44 @@
 
 require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../includes/functions.php';
+require_once __DIR__ . '/../classes/Client.php';
 
 $pdo = db();
 
 $recherche = trim(filter_input(INPUT_GET, 'recherche') ?? '');
-
 try {
-
-    $sql = "
+    $stmt = $pdo->prepare("
         SELECT id, nom, prenom, telephone, ville
         FROM clients
-    ";
+        WHERE nom LIKE :recherche
+        ORDER BY id
+    ");
 
-    $params = [];
+    $stmt->execute([
+        'recherche' => '%' . $recherche . '%'
+    ]);
+    
+    $rows = $stmt->fetchAll();
 
-    if ($recherche !== '') {
+    $clients = [];
 
-        $sql .= " WHERE nom LIKE :recherche ESCAPE '!'";
-
-        $terme = str_replace(
-            ['!', '%', '_'],
-            ['!!', '!%', '!_'],
-            $recherche
+    foreach ($rows as $row){
+        $client = new Client(
+            $row['nom'],
+            $row['prenom'],
+            $row['telephone'],
+            null,
+            $row['ville'],
+            null,
+            $row['id'],
         );
-
-        $params['recherche'] = '%' . $terme . '%';
+        $clients[] = $client;
     }
 
-    $sql .= " ORDER BY id";
-
-    $stmt = $pdo->prepare($sql);
-
-    $stmt->execute($params);
-
-    $clients = $stmt->fetchAll();
-
 } catch (PDOException $error) {
-
     exit("Impossible de récupérer les clients.");
+} catch (Exception $e){
+    exit("Les données d'un client sont invalides.");
 }
 
 ?>
@@ -123,32 +123,32 @@ try {
                         <tr>
 
                             <td>
-                                <?= e($client['nom']) ?>
+                                <?= e($client->getNom()) ?>
                             </td>
 
                             <td>
-                                <?= e($client['prenom']) ?>
+                                <?= e($client->getPrenom()) ?>
                             </td>
 
                             <td>
-                                <?= e($client['telephone']) ?>
+                                <?= e($client->getTelephone()) ?>
                             </td>
 
                             <td>
-                                <?= e($client['ville'] ?? '') ?>
+                                <?= e($client->getVille() ?? '') ?>
                             </td>
 
                             <td>
 
                                 <a
-                                    href="edit.php?id=<?= (int) $client['id'] ?>"
+                                    href="edit.php?id=<?= (int) $client->getId() ?>"
                                     class="edit"
                                 >
                                     Modifier
                                 </a>
 
                                 <a
-                                    href="delete.php?id=<?= (int) $client['id'] ?>"
+                                    href="delete.php?id=<?= (int) $client->getId() ?>"
                                     class="delete"
                                 >
                                     Supprimer
