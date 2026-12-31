@@ -2,6 +2,46 @@
 
 require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../includes/functions.php';
+require_once __DIR__ . '/../classes/Reservation.php';
+
+function vehiculeDejaReserve(
+    PDO $pdo,
+    int $vehicule_id,
+    string $date_debut,
+    string $date_fin,
+    int $id
+): bool {
+    // Exclure la réservation en cours de modification.
+    $stmt = $pdo->prepare("
+        SELECT COUNT(*)
+        FROM reservations
+        WHERE vehicule_id = :vehicule_id
+        AND id <> :id
+        AND statut IN ('en_attente', 'confirmee', 'en_cours')
+        AND date_debut < :date_fin
+        AND date_fin > :date_debut
+    ");
+    $stmt->execute([
+        'vehicule_id' => $vehicule_id,
+        'id' => $id,
+        'date_debut' => $date_debut,
+        'date_fin' => $date_fin
+    ]);
+
+    return (int) $stmt->fetchColumn() > 0;
+}
+
+function totalDejaPaye(PDO $pdo, int $id): int
+{
+    $stmt = $pdo->prepare("
+        SELECT COALESCE(SUM(montant_centimes), 0)
+        FROM paiements
+        WHERE reservation_id = :id
+    ");
+    $stmt->execute(['id' => $id]);
+
+    return (int) $stmt->fetchColumn();
+}
 
 $pdo = db();
 
@@ -24,57 +64,108 @@ $statuts = [
 ];
 
 try {
-
     // Récupérer la réservation
     $stmt = $pdo->prepare("
         SELECT * FROM reservations
         WHERE id = :id
     ");
-
     $stmt->execute(['id' => $id]);
 
-    $reservation = $stmt->fetch();
+    $rowReservation = $stmt->fetch();
 
-    if (!$reservation) {
+    if (!$rowReservation) {
         exit("Réservation introuvable.");
     }
 
     // Récupérer les clients
     $stmt = $pdo->prepare("
-        SELECT id, nom, prenom, telephone
+        SELECT id, nom, prenom, telephone, email, ville, date_permis
         FROM clients
         ORDER BY nom, prenom
     ");
 
     $stmt->execute();
-    $clients = $stmt->fetchAll();
+    $rows = $stmt->fetchAll();
+
+    $clients = [];
+
+    foreach ($rows as $row) {
+        $client = new Client(
+            $row['nom'],
+            $row['prenom'],
+            $row['telephone'],
+            $row['email'],
+            $row['ville'],
+            $row['date_permis'],
+            $row['id']
+        );
+
+        $clients[$client->getId()] = $client;
+    }
 
     // Récupérer les véhicules
     $stmt = $pdo->prepare("
-        SELECT id, marque, modele, immatriculation, prix_jour_centimes
+        SELECT id, immatriculation, marque, modele, annee,
+            carburant, couleur, prix_jour_centimes, kilometrage
         FROM vehicules
         ORDER BY marque, modele
     ");
 
     $stmt->execute();
-    $vehicules = $stmt->fetchAll();
+    $rows = $stmt->fetchAll();
+
+    $vehicules = [];
+
+    foreach ($rows as $row) {
+        $vehicule = new Vehicule(
+            $row['immatriculation'],
+            $row['marque'],
+            $row['modele'],
+            $row['annee'],
+            $row['carburant'],
+            $row['couleur'],
+            $row['prix_jour_centimes'],
+            $row['kilometrage'],
+            $row['id']
+        );
+
+        $vehicules[$vehicule->getId()] = $vehicule;
+    }
+
+    $clientChoisi = $clients[$rowReservation['client_id']];
+    $vehiculeChoisi = $vehicules[$rowReservation['vehicule_id']];
+
+    $reservation = new Reservation(
+        $clientChoisi,
+        $vehiculeChoisi,
+        $rowReservation['date_debut'],
+        $rowReservation['date_fin'],
+        $rowReservation['prix_jour_centimes'],
+        $rowReservation['caution_centimes'],
+        $rowReservation['statut'],
+        $rowReservation['date_creation'],
+        $rowReservation['id']
+    );
 
 } catch (PDOException $error) {
     exit("Impossible de récupérer les données.");
+} catch (Exception $e){
+    exit(e($e->getMessage()));
 }
 
 // Pré-remplissage du formulaire
-$client_id = $reservation['client_id'];
-$vehicule_id = $reservation['vehicule_id'];
-$date_debut = $reservation['date_debut'];
-$date_fin = $reservation['date_fin'];
-$caution_centimes = $reservation['caution_centimes'];
+$client_id = $reservation->getClient()->getId();
+$vehicule_id = $reservation->getVehicule()->getId();
+$date_debut = $reservation->getDateDebut();
+$date_fin = $reservation->getDateFin();
+$caution_centimes = $reservation->getCautionCentimes();
 $caution = $caution_centimes / 100;
-$statut = $reservation['statut'];
+$statut = $reservation->getStatut();
 
-// Traitement du formulaire
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+// Vérifier les données du formulaire avant de verrouiller les lignes.
+$formulaireEnvoye = $_SERVER['REQUEST_METHOD'] === 'POST';
 
+if ($formulaireEnvoye) {
     $client_id = filter_input(INPUT_POST, 'client_id', FILTER_VALIDATE_INT);
     $vehicule_id = filter_input(INPUT_POST, 'vehicule_id', FILTER_VALIDATE_INT);
 
@@ -83,201 +174,124 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $caution = trim($_POST['caution'] ?? '');
     $statut = trim($_POST['statut'] ?? '');
 
-    // Validation du client
-    if (!$client_id || !in_array($client_id, array_column($clients, 'id'))) {
+    if (!$client_id || !isset($clients[$client_id])) {
         $errors[] = "Veuillez sélectionner un client valide.";
     }
 
-    // Validation du véhicule
-    if (!$vehicule_id || !in_array($vehicule_id, array_column($vehicules, 'id'))) {
+    if (!$vehicule_id || !isset($vehicules[$vehicule_id])) {
         $errors[] = "Veuillez sélectionner un véhicule valide.";
     }
 
-    // Validation des dates
-    $debut = DateTime::createFromFormat('!Y-m-d', $date_debut);
-    $fin = DateTime::createFromFormat('!Y-m-d', $date_fin);
-
-    if (!$debut || $debut->format('Y-m-d') !== $date_debut) {
-        $errors[] = "La date de début est invalide.";
-    }
-
-    if (!$fin || $fin->format('Y-m-d') !== $date_fin) {
-        $errors[] = "La date de fin est invalide.";
-    }
-
-    if ($debut && $fin && $fin <= $debut) {
-        $errors[] = "La date de fin doit être après la date de début.";
-    }
-
-    // Validation de la caution
     if (!preg_match('/^[0-9]{1,4}(\.[0-9]{1,2})?$/', $caution)) {
-
         $errors[] = "Le format de la caution est invalide.";
-
     } else {
-
         $caution_centimes = (int) round($caution * 100);
-
-        if ($caution_centimes < 0 || $caution_centimes > 500000) {
-            $errors[] = "La caution doit être comprise entre 0 et 5000 DH.";
-        }
-    }
-
-    // Validation du statut
-    if (!isset($statuts[$statut])) {
-        $errors[] = "Le statut est invalide.";
-    }
-
-    if (empty($errors)) {
-
-        try {
-
-            $pdo->beginTransaction();
-
-            // Récupérer et verrouiller le véhicule
-            $stmt = $pdo->prepare("
-                SELECT prix_jour_centimes
-                FROM vehicules
-                WHERE id = :id
-                FOR UPDATE
-            ");
-
-            $stmt->execute([
-                'id' => $vehicule_id
-            ]);
-
-            $prix_jour_centimes = $stmt->fetchColumn();
-
-            if ($prix_jour_centimes === false) {
-                $errors[] = "Véhicule introuvable.";
-            }
-
-            // Vérifier que la réservation existe toujours
-            $stmt = $pdo->prepare("
-                SELECT vehicule_id, prix_jour_centimes
-                FROM reservations
-                WHERE id = :id
-                FOR UPDATE
-            ");
-
-            $stmt->execute(['id' => $id]);
-
-            $reservation_actuelle = $stmt->fetch();
-
-            if (!$reservation_actuelle) {
-
-                $errors[] = "Réservation introuvable.";
-
-            } elseif ($vehicule_id == $reservation_actuelle['vehicule_id']) {
-
-                // Conserver le prix initial si le véhicule reste identique
-                $prix_jour_centimes = $reservation_actuelle['prix_jour_centimes'];
-
-            }
-
-            // Vérifier la disponibilité du véhicule
-            if (in_array($statut, ['en_attente', 'confirmee', 'en_cours'])) {
-
-                $stmt = $pdo->prepare("
-                    SELECT COUNT(*)
-                    FROM reservations
-                    WHERE vehicule_id = :vehicule_id
-                    AND id <> :id
-                    AND statut IN ('en_attente', 'confirmee', 'en_cours')
-                    AND date_debut < :date_fin
-                    AND date_fin > :date_debut
-                ");
-
-                $stmt->execute([
-                    'vehicule_id' => $vehicule_id,
-                    'id' => $id,
-                    'date_debut' => $date_debut,
-                    'date_fin' => $date_fin
-                ]);
-
-                $nombreReservations = (int) $stmt->fetchColumn();
-
-                if ($nombreReservations > 0) {
-                    $errors[] = "Ce véhicule est déjà réservé sur cette période.";
-                }
-            }
-
-
-            // Vérifier que le nouveau total couvre les paiements existants
-if (empty($errors)) {
-
-    $stmt = $pdo->prepare("
-        SELECT COALESCE(SUM(montant_centimes), 0)
-        FROM paiements
-        WHERE reservation_id = :id
-    ");
-
-    $stmt->execute([
-        'id' => $id
-    ]);
-
-    $total_paye = (int) $stmt->fetchColumn();
-
-    $nombre_jours = $debut->diff($fin)->days;
-
-    $nouveau_total = $nombre_jours * $prix_jour_centimes;
-
-    if ($nouveau_total < $total_paye) {
-
-        $errors[] = "Impossible de modifier la réservation. "
-            . "Le nouveau total est inférieur au montant déjà payé de "
-            . number_format($total_paye / 100, 2, ',', ' ')
-            . " DH.";
     }
 }
 
-            // Modifier la réservation
-            if (empty($errors)) {
+// Modifier la réservation uniquement si le formulaire est valide.
+if ($formulaireEnvoye && empty($errors)) {
+    $clientChoisi = $clients[$client_id];
+    $vehiculeChoisi = $vehicules[$vehicule_id];
 
-                $stmt = $pdo->prepare("
-                    UPDATE reservations
-                    SET client_id = :client_id,
-                        vehicule_id = :vehicule_id,
-                        date_debut = :date_debut,
-                        date_fin = :date_fin,
-                        prix_jour_centimes = :prix_jour_centimes,
-                        caution_centimes = :caution_centimes,
-                        statut = :statut
-                    WHERE id = :id
-                ");
+    try {
+        $pdo->beginTransaction();
 
-                $stmt->execute([
-                    'client_id' => $client_id,
-                    'vehicule_id' => $vehicule_id,
-                    'date_debut' => $date_debut,
-                    'date_fin' => $date_fin,
-                    'prix_jour_centimes' => $prix_jour_centimes,
-                    'caution_centimes' => $caution_centimes,
-                    'statut' => $statut,
-                    'id' => $id
-                ]);
+        // Verrouiller le véhicule choisi et lire son tarif actuel.
+        $stmt = $pdo->prepare("
+            SELECT prix_jour_centimes
+            FROM vehicules
+            WHERE id = :id
+            FOR UPDATE
+        ");
+        $stmt->execute(['id' => $vehicule_id]);
+        $prix_jour_centimes = $stmt->fetchColumn();
 
-                $pdo->commit();
+        if ($prix_jour_centimes === false) {
+            throw new Exception("Véhicule introuvable.");
+        }
 
-                redirect('index.php');
+        // Relire la réservation sous verrou avant de choisir le tarif.
+        $stmt = $pdo->prepare("
+            SELECT vehicule_id, prix_jour_centimes
+            FROM reservations
+            WHERE id = :id
+            FOR UPDATE
+        ");
+        $stmt->execute(['id' => $id]);
+        $reservation_actuelle = $stmt->fetch();
 
-            } else {
+        if (!$reservation_actuelle) {
+            throw new Exception("Réservation introuvable.");
+        }
 
-                $pdo->rollBack();
+        // Même véhicule : conserver le tarif convenu à la réservation.
+        if ($vehicule_id == $reservation_actuelle['vehicule_id']) {
+            $prix_jour_centimes = $reservation_actuelle['prix_jour_centimes'];
+        }
 
-            }
+        $reservationModifiee = new Reservation(
+            $clientChoisi,
+            $vehiculeChoisi,
+            $date_debut,
+            $date_fin,
+            $prix_jour_centimes,
+            $caution_centimes,
+            $statut,
+            $reservation->getDateCreation(),
+            $id
+        );
 
-        } catch (PDOException $error) {
+        $statutActif = in_array($statut, ['en_attente', 'confirmee', 'en_cours'], true);
 
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
+        if ($statutActif && vehiculeDejaReserve($pdo, $vehicule_id, $date_debut, $date_fin, $id)) {
+            throw new Exception("Ce véhicule est déjà réservé sur cette période.");
+        }
 
-            if (($error->errorInfo[1] ?? null) === 1062) {
-                $errors[] = "Ce client possède déjà une réservation à cette date.";
-            } else {
-                $errors[] = "Impossible de modifier la réservation.";
-            }
+        $total_paye = totalDejaPaye($pdo, $id);
+        $nouveau_total = $reservationModifiee->prixTotal();
+
+        if ($nouveau_total < $total_paye) {
+            $montant = number_format($total_paye / 100, 2, ',', ' ');
+            throw new Exception("Le nouveau total est inférieur au montant déjà payé de $montant DH.");
+        }
+
+        $stmt = $pdo->prepare("
+            UPDATE reservations
+            SET client_id = :client_id,
+                vehicule_id = :vehicule_id,
+                date_debut = :date_debut,
+                date_fin = :date_fin,
+                prix_jour_centimes = :prix_jour_centimes,
+                caution_centimes = :caution_centimes,
+                statut = :statut
+            WHERE id = :id
+        ");
+        $stmt->execute([
+            'client_id' => $reservationModifiee->getClient()->getId(),
+            'vehicule_id' => $reservationModifiee->getVehicule()->getId(),
+            'date_debut' => $reservationModifiee->getDateDebut(),
+            'date_fin' => $reservationModifiee->getDateFin(),
+            'prix_jour_centimes' => $reservationModifiee->getPrixJourCentimes(),
+            'caution_centimes' => $reservationModifiee->getCautionCentimes(),
+            'statut' => $reservationModifiee->getStatut(),
+            'id' => $reservationModifiee->getId()
+        ]);
+
+        $pdo->commit();
+        redirect('index.php');
+    } catch (PDOException $error) {
+        if (($error->errorInfo[1] ?? null) === 1062) {
+            $errors[] = "Ce client possède déjà une réservation à cette date.";
+        } else {
+            $errors[] = "Impossible de modifier la réservation.";
+        }
+    } catch (Exception $error) {
+        $errors[] = $error->getMessage();
+    } finally {
+        // Après un commit réussi, il ne reste aucune transaction à annuler.
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
         }
     }
 }
@@ -334,12 +348,12 @@ if (empty($errors)) {
                         <?php foreach ($clients as $client): ?>
 
                             <option
-                                value="<?= (int) $client['id'] ?>"
-                                <?= $client_id == $client['id'] ? 'selected' : '' ?>>
+                                value="<?= (int) $client->getId() ?>"
+                                <?= $client_id == $client->getId() ? 'selected' : '' ?>>
 
-                                <?= e($client['prenom']) ?>
-                                <?= e($client['nom']) ?>
-                                - <?= e($client['telephone']) ?>
+                                <?= e($client->getPrenom()) ?>
+                                <?= e($client->getNom()) ?>
+                                - <?= e($client->getTelephone()) ?>
 
                             </option>
 
@@ -356,22 +370,21 @@ if (empty($errors)) {
                         <option value="">Choisir un véhicule</option>
 
                         <?php foreach ($vehicules as $vehicule): ?>
-
                             <?php
-                            if ($vehicule['id'] == $reservation['vehicule_id']) {
-                                $prix = $reservation['prix_jour_centimes'];
+                            if ($vehicule->getId() == $reservation->getVehicule()->getId()) {
+                                $prix = $reservation->getPrixJourCentimes();
                             } else {
-                                $prix = $vehicule['prix_jour_centimes'];
+                                $prix = $vehicule->getPrixJourCentimes();
                             }
                             ?>
 
                             <option
-                                value="<?= (int) $vehicule['id'] ?>"
-                                <?= $vehicule_id == $vehicule['id'] ? 'selected' : '' ?>>
+                                value="<?= (int) $vehicule->getId() ?>"
+                                <?= $vehicule_id == $vehicule->getId() ? 'selected' : '' ?>>
 
-                                <?= e($vehicule['marque']) ?>
-                                <?= e($vehicule['modele']) ?>
-                                - <?= e($vehicule['immatriculation']) ?>
+                                <?= e($vehicule->getMarque()) ?>
+                                <?= e($vehicule->getModele()) ?>
+                                - <?= e($vehicule->getImmatriculation()) ?>
                                 - <?= $prix / 100 ?> DH/jour
 
                             </option>

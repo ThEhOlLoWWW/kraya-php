@@ -2,6 +2,27 @@
 
 require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../includes/functions.php';
+require_once __DIR__ . '/../classes/Reservation.php';
+
+function vehiculeDejaReserve(PDO $pdo, int $vehicule_id, string $date_debut, string $date_fin): bool
+{
+    $stmt = $pdo->prepare("
+        SELECT COUNT(*)
+        FROM reservations
+        WHERE vehicule_id = :vehicule_id
+        AND statut IN ('en_attente', 'confirmee', 'en_cours')
+        AND date_debut < :date_fin
+        AND date_fin > :date_debut
+    ");
+
+    $stmt->execute([
+        'vehicule_id' => $vehicule_id,
+        'date_debut' => $date_debut,
+        'date_fin' => $date_fin
+    ]);
+
+    return (int) $stmt->fetchColumn() > 0;
+}
 
 $pdo = db();
 
@@ -18,30 +39,64 @@ $caution_centimes = 0;
 try {
 
     $stmt = $pdo->prepare("
-        SELECT id, nom, prenom, telephone
+        SELECT id, nom, prenom, telephone, email, ville, date_permis
         FROM clients
         ORDER BY nom, prenom
     ");
 
     $stmt->execute();
-    $clients = $stmt->fetchAll();
+    $rows = $stmt->fetchAll();
+    $clients = [];
+
+    foreach ($rows as $row) {
+        $client = new Client(
+            $row['nom'],
+            $row['prenom'],
+            $row['telephone'],
+            $row['email'],
+            $row['ville'],
+            $row['date_permis'],
+            $row['id']
+        );
+
+        // La clé correspond à l'identifiant envoyé par le formulaire.
+        $clients[$client->getId()] = $client;
+    }
 
     $stmt = $pdo->prepare("
-        SELECT id, marque, modele, immatriculation, prix_jour_centimes
+        SELECT id, immatriculation, marque, modele, annee, carburant,
+               couleur, prix_jour_centimes, kilometrage
         FROM vehicules
         ORDER BY marque, modele
     ");
-
     $stmt->execute();
-    $vehicules = $stmt->fetchAll();
+    $rows = $stmt->fetchAll();
+    $vehicules = [];
 
+    foreach ($rows as $row) {
+        $vehicule = new Vehicule(
+            $row['immatriculation'],
+            $row['marque'],
+            $row['modele'],
+            $row['annee'],
+            $row['carburant'],
+            $row['couleur'],
+            $row['prix_jour_centimes'],
+            $row['kilometrage'],
+            $row['id']
+        );
+
+        $vehicules[$vehicule->getId()] = $vehicule;
+    }
 } catch (PDOException $error) {
     exit("Impossible de récupérer les clients et les véhicules.");
+} catch (Exception $e) {
+    exit(e($e->getMessage()));
 }
 
-// Traitement du formulaire
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+$formulaireEnvoye = $_SERVER['REQUEST_METHOD'] === 'POST';
 
+if ($formulaireEnvoye) {
     $client_id = filter_input(INPUT_POST, 'client_id', FILTER_VALIDATE_INT);
     $vehicule_id = filter_input(INPUT_POST, 'vehicule_id', FILTER_VALIDATE_INT);
 
@@ -49,30 +104,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $date_fin = trim($_POST['date_fin'] ?? '');
     $caution = trim($_POST['caution'] ?? '');
 
-    // Validation du client
-    if (!$client_id || !in_array($client_id, array_column($clients, 'id'))) {
+    if (!$client_id || !isset($clients[$client_id])) {
         $errors[] = "Veuillez sélectionner un client valide.";
     }
 
-    // Validation du véhicule
-    if (!$vehicule_id || !in_array($vehicule_id, array_column($vehicules, 'id'))) {
+    if (!$vehicule_id || !isset($vehicules[$vehicule_id])) {
         $errors[] = "Veuillez sélectionner un véhicule valide.";
-    }
-
-    // Validation des dates
-    $debut = DateTime::createFromFormat('!Y-m-d', $date_debut);
-    $fin = DateTime::createFromFormat('!Y-m-d', $date_fin);
-
-    if (!$debut || $debut->format('Y-m-d') !== $date_debut) {
-        $errors[] = "La date de début est invalide.";
-    }
-
-    if (!$fin || $fin->format('Y-m-d') !== $date_fin) {
-        $errors[] = "La date de fin est invalide.";
-    }
-
-    if ($debut && $fin && $fin <= $debut) {
-        $errors[] = "La date de fin doit être après la date de début.";
     }
 
     // Validation de la caution
@@ -83,101 +120,79 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
 
         $caution_centimes = (int) round($caution * 100);
-
-        if ($caution_centimes < 0 || $caution_centimes > 500000) {
-            $errors[] = "La caution doit être comprise entre 0 et 5000 DH.";
-        }
     }
+}
 
-    if (empty($errors)) {
+if ($formulaireEnvoye && empty($errors)) {
+    $clientChoisi = $clients[$client_id];
+    $vehiculeChoisi = $vehicules[$vehicule_id];
 
-        try {
+    try {
+        $pdo->beginTransaction();
 
-            $pdo->beginTransaction();
+        // Verrouiller le véhicule et relire son tarif actuel.
+        $stmt = $pdo->prepare("
+            SELECT prix_jour_centimes
+            FROM vehicules
+            WHERE id = :id
+            FOR UPDATE
+        ");
+        $stmt->execute(['id' => $vehiculeChoisi->getId()]);
+        $prix_jour_centimes = $stmt->fetchColumn();
 
-            // Récupérer le prix journalier du véhicule
-            $stmt = $pdo->prepare("
-                SELECT prix_jour_centimes
-                FROM vehicules
-                WHERE id = :id
-                FOR UPDATE
-            ");
-
-            $stmt->execute([
-                'id' => $vehicule_id
-            ]);
-
-            $prix_jour_centimes = $stmt->fetchColumn();
-
-            if ($prix_jour_centimes === false) {
-                $errors[] = "Véhicule introuvable.";
-            }
-
-            // Vérifier la disponibilité du véhicule
-            $stmt = $pdo->prepare("
-                SELECT COUNT(*)
-                FROM reservations
-                WHERE vehicule_id = :vehicule_id
-                AND statut IN ('en_attente', 'confirmee', 'en_cours')
-                AND date_debut < :date_fin
-                AND date_fin > :date_debut
-            ");
-
-            $stmt->execute([
-                'vehicule_id' => $vehicule_id,
-                'date_debut' => $date_debut,
-                'date_fin' => $date_fin
-            ]);
-
-            $nombreReservations = (int) $stmt->fetchColumn();
-
-            if ($nombreReservations > 0) {
-                $errors[] = "Ce véhicule est déjà réservé sur cette période.";
-            }
-
-            // Ajouter la réservation
-            if (empty($errors)) {
-
-                $stmt = $pdo->prepare("
-                    INSERT INTO reservations
-                    (client_id, vehicule_id, date_debut, date_fin,
-                     prix_jour_centimes, caution_centimes, date_creation)
-                    VALUES
-                    (:client_id, :vehicule_id, :date_debut, :date_fin,
-                     :prix_jour_centimes, :caution_centimes, CURDATE())
-                ");
-
-                $stmt->execute([
-                    'client_id' => $client_id,
-                    'vehicule_id' => $vehicule_id,
-                    'date_debut' => $date_debut,
-                    'date_fin' => $date_fin,
-                    'prix_jour_centimes' => $prix_jour_centimes,
-                    'caution_centimes' => $caution_centimes
-                ]);
-
-                $pdo->commit();
-
-                redirect('index.php');
-
-            } else {
-
-                $pdo->rollBack();
-
-            }
-
-        } catch (PDOException $error) {
-
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-
-            if (($error->errorInfo[1] ?? null) === 1062) {
-                $errors[] = "Ce client possède déjà une réservation à cette date.";
-            } else {
-                $errors[] = "Impossible d'ajouter la réservation.";
-            }
+        if ($prix_jour_centimes === false) {
+            throw new Exception("Véhicule introuvable.");
         }
+
+        $reservation = new Reservation(
+            $clientChoisi,
+            $vehiculeChoisi,
+            $date_debut,
+            $date_fin,
+            (int) $prix_jour_centimes,
+            $caution_centimes
+        );
+
+        if (vehiculeDejaReserve($pdo, $vehicule_id, $date_debut, $date_fin)) {
+            throw new Exception("Ce véhicule est déjà réservé sur cette période.");
+        }
+
+        $stmt = $pdo->prepare("
+            INSERT INTO reservations
+            (client_id, vehicule_id, date_debut, date_fin,
+             prix_jour_centimes, caution_centimes, date_creation)
+            VALUES
+            (:client_id, :vehicule_id, :date_debut, :date_fin,
+             :prix_jour_centimes, :caution_centimes, CURDATE())
+        ");
+
+        $stmt->execute([
+            'client_id' => $reservation->getClient()->getId(),
+            'vehicule_id' => $reservation->getVehicule()->getId(),
+            'date_debut' => $reservation->getDateDebut(),
+            'date_fin' => $reservation->getDateFin(),
+            'prix_jour_centimes' => $reservation->getPrixJourCentimes(),
+            'caution_centimes' => $reservation->getCautionCentimes()
+        ]);
+
+        $pdo->commit();
+        redirect('index.php');
+    } catch (PDOException $error) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+
+        if (($error->errorInfo[1] ?? null) === 1062) {
+            $errors[] = "Cette réservation existe déjà.";
+        } else {
+            $errors[] = "Impossible d'ajouter la réservation.";
+        }
+    } catch (Exception $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+
+        $errors[] = $e->getMessage();
     }
 }
 ?>
@@ -233,12 +248,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         <?php foreach ($clients as $client): ?>
 
                             <option
-                                value="<?= (int) $client['id'] ?>"
-                                <?= $client_id == $client['id'] ? 'selected' : '' ?>>
+                                value="<?= (int) $client->getId() ?>"
+                                <?= $client_id == $client->getId() ? 'selected' : '' ?>>
 
-                                <?= e($client['prenom']) ?>
-                                <?= e($client['nom']) ?>
-                                - <?= e($client['telephone']) ?>
+                                <?= e($client->nomComplet()) ?>
+                                - <?= e($client->getTelephone()) ?>
 
                             </option>
 
@@ -257,13 +271,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         <?php foreach ($vehicules as $vehicule): ?>
 
                             <option
-                                value="<?= (int) $vehicule['id'] ?>"
-                                <?= $vehicule_id == $vehicule['id'] ? 'selected' : '' ?>>
+                                value="<?= (int) $vehicule->getId() ?>"
+                                <?= $vehicule_id == $vehicule->getId() ? 'selected' : '' ?>>
 
-                                <?= e($vehicule['marque']) ?>
-                                <?= e($vehicule['modele']) ?>
-                                - <?= e($vehicule['immatriculation']) ?>
-                                - <?= $vehicule['prix_jour_centimes'] / 100 ?> DH/jour
+                                <?= e($vehicule->getMarque()) ?>
+                                <?= e($vehicule->getModele()) ?>
+                                - <?= e($vehicule->getImmatriculation()) ?>
+                                - <?= $vehicule->getPrixJourCentimes() / 100 ?> DH/jour
 
                             </option>
 
